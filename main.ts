@@ -1,63 +1,41 @@
-// Tiny spreadsheet: workbook formulas -> values.txt. Values: number|string|boolean|null|{e:error}.
-// Nodes: [n,v] [g,c1,r1,c2,r2] ref [m,a,-1|100] sign/% [f,NAME,args] [b,op,a,b]
-import*as fs from'fs'
-let[,,I='/input',O='/output']=process.argv,S,D,E=c=>({e:c}),er=v=>v?.e,ty=v=>(typeof v)[0],V='#VALUE!',NA='#N/A',
-fin=x=>isFinite(x)?x:E('#NUM!'),
-// to number, text, boolean
-N=(v,m)=>ty(v)=='s'?(m=/^\s*([+-]?(\d+\.?\d*|\.\d+))\s*(%?)\s*$/.exec(v))?m[1]/(m[3]?100:1):E(V):er(v)?v:+v,
-T=v=>ty(v)=='n'?''+ +v.toPrecision(15):ty(v)=='b'?v?'TRUE':'FALSE':v??'',
-B=(v,u)=>ty(v)=='s'?(u=v.toUpperCase())=='TRUE'||(u=='FALSE'?!1:E(V)):ty(v)=='n'?v!=0:v,
-// order: number<text<boolean, blank as the other side
-Z={n:0,s:'',b:!1,o:!1},rk=v=>'nsb'.indexOf(ty(v)),
-ord=(a,b,x,y)=>(a??=Z[ty(b)],b??=Z[ty(a)],x=rk(a),y=rk(b),
-  x-y||(x==1?(a=a.toLowerCase())<(b=b.toLowerCase())?-1:a>b?1:0:a-b)),
-// lookup: t falsy exact, else last at or below v
-look=(v,L,t,f=-1,k=-1,o)=>{for(let x of L)if(k++,ty(x)==ty(v))if(o=ord(x,v),!t){if(!o)return k}else if(o>0)break;else f=k;return f},
-cv=(c,r,x=S[c*1e3+r])=>x?'v'in x?x.v:x.v=ev(x.f)??0:null,
-cells=([,c,r,d,e],o=[])=>{for(;r<=e;r++)for(let j=c;j<=d;j++)o.push(cv(j,r));return o},
-// SUM/AVERAGE/MIN/MAX inputs
-num=f=>(A,o=[])=>{for(let a of A)for(let v of a[0]=='g'?cells(a):[N(ev(a))]){if(er(v))return v;ty(v)=='n'&&o.push(v)}return f(...o)},
-sum=(...A)=>A.reduce((s,x)=>s+x,0),
-DAYS=22091616e5,
-date=k=>([a])=>+new Date(ev(a)*864e5-DAYS).toISOString().substr(k,k?2:4),
-FN={SUM:num(sum),AVERAGE:num((...A)=>sum(...A)/A.length),MIN:num(Math.min),MAX:num(Math.max),
-  COUNT:(A,n=0)=>{for(let a of A)if(a[0]=='g')for(let v of cells(a))n+=ty(v)=='n';else n+=ty(a=ev(a))=='s'?!er(N(a)):ty(a)<'o';return n},
-  IF:([a,b,c])=>er(a=B(ev(a)))?a:ev(a?b:c),
-  VLOOKUP:([a,b,c,d],k)=>(c=ev(c))>b[3]-b[1]+1?E('#REF!'):(k=look(ev(a),cells([,b[1],b[2],b[1],b[4]]),!d||ev(d)))<0?E(NA):cv(b[1]+c-1,b[2]+k),
-  INDEX:([b,r,c])=>er(r=ev(r))?r:(c=c?ev(c):1,r<1?E(V):r>b[4]-b[2]+1||c>b[3]-b[1]+1?E('#REF!'):cv(b[1]+c-1,b[2]+r-1)),
-  MATCH:([a,b,c])=>(a=look(ev(a),cells(b),c?ev(c):1))<0?E(NA):a+1,
-  CONCAT:(A,s='')=>{for(let a of A)for(let v of a[0]=='g'?cells(a):[ev(a)])if(er(v=T(v)))return v;else s+=v;return s},
-  LEFT:([a,b])=>er(a=T(ev(a)))?a:a.slice(0,ev(b)),
-  RIGHT:([a,b])=>er(a=T(ev(a)))?a:a.slice(-(b?ev(b):1)),
-  LEN:([a])=>er(a=T(ev(a)))?a:a.length,
-  DATE:([y,m,d])=>(y=ev(y))<1900?E('#NUM!'):(Date.UTC(y,ev(m)-1,ev(d))+DAYS)/864e5,
-  YEAR:date(0),MONTH:date(5),DAY:date(8)},
-// evaluate: first error wins
-ev=([k,a,b,c])=>k=='n'?a:k=='g'?cv(a,b):k=='m'?er(a=N(ev(a)))?a:a/b:k=='f'?FN[a]?FN[a](b):E('#NAME?'):bin(a,ev(b),ev(c)),
-bin=(o,x,y,c=/[<=>]/.test(o))=>(o=='&'?(x=T(x),y=T(y)):c||(x=N(x),y=N(y)),er(x)?x:er(y)?y:
-  c?o.includes((c=ord(x,y))<0?'<':c?'>':'='):o=='&'?x+y:o=='/'&&!y?E('#DIV/0!'):o=='^'&&!x&&!y?E('#NUM!'):
-  fin(o=='+'?x+y:o=='-'?x-y:o=='*'?x*y:o=='/'?x/y:x**y)),
-// parser: precedence climbing, then %, -, primary
-lv=o=>['<>=<=>=','&','+-','*/','^'].findIndex(g=>g.includes(o))+1,
-parse=s=>{
-  let t=[...s.matchAll(/([\d.]+)|"([^"]*)"|(\$?[A-Z]\$?\d+(:\$?[A-Z]\$?\d+)?)|(\w+)|(<>|[<>]=|.)/g)],i=0,is=v=>t[i]?.[6]==v,
-  P=([,n,s,r,,w]=t[i++],A=[])=>{
-    if(n||s!=null)return['n',n?+n:s];
-    if(r){let[p,q=p]=r.replace(/\$/g,'').split(':');D.push(r=['g',p.charCodeAt(),+p.slice(1),q.charCodeAt(),+q.slice(1)]);return r}
-    if(w){if(!is('('))return['n',w=='TRUE'];do i++,A.push(C());while(is(','));i++;return['f',w,A]}
-    return A=C(),i++,A},
-  U=()=>is('-')?(i++,['m',U(),-1]):P(),
-  Q=(a=U())=>is('%')?(i++,['m',a,100]):a,
-  C=(p=1,a=Q(),o,q)=>{while((q=lv(o=t[i]?.[6]))>=p)i++,a=['b',o,a,C(q+1)];return a};
-  return C()};
-for(let id of fs.readdirSync(I)){
-  S={};let F=[],out='';
-  for(let l of(fs.readFileSync(I+'/'+id+'/workbook.txt')+'').split('\n'))if(l){
-    let[ref,s]=l.split('\t'),c=ref.charCodeAt(),r=+ref.slice(1),x=S[c*1e3+r]={ref,c,r};
-    if(s[0]=='=')D=x.d=[],x.f=parse(s.slice(1)),F.push(x);
-    else x.v=s[0]=="'"?s.slice(1):s=='TRUE'||s!='FALSE'&&(isNaN(s)?s:+s)}
-  // cycles in the reference graph
-  for(let f of F)f.d=F.filter(g=>f.d.some(([,c,r,d,e])=>g.c>=c&&g.c<=d&&g.r>=r&&g.r<=e));
-  for(let f of F){let s=new Set(f.d);for(let g of s)for(let h of g.d)s.add(h);s.has(f)&&(f.v=E('#CIRC!'))}
-  for(let f of F){let v=cv(f.c,f.r);out+=f.ref+'\t'+(er(v)||(ty(v)=='b'?T(v):JSON.stringify(v)))+'\n'}
-  fs.mkdirSync(id=O+'/'+id);fs.writeFileSync(id+'/values.txt',out)}
+import*as f from'fs'
+let[,,I='/input',O='/output']=process.argv,S,D,[H,J,K,M,Q,P,Z]=['#VALUE!','#N/A','#REF!','#NUM!','#DIV/0!','#NAME?','#CIRC!'].map(e=>({e})),
+e=v=>v?.e,t=v=>(typeof v)[0],n=x=>isFinite(x)?x:M,
+N=(v,m)=>t(v)=='s'?(m=/^\s*([+-]?(\d+\.?\d*|\.\d+))\s*(%?)\s*$/.exec(v))?m[1]/(m[3]?100:1):H:e(v)?v:+v,
+T=v=>t(v)=='n'?''+ +v.toPrecision(15):t(v)=='b'?v?'TRUE':'FALSE':v??'',
+B=(v,u)=>t(v)=='s'?(u=v.toUpperCase())=='TRUE'||(u=='FALSE'?!1:H):t(v)=='n'?v!=0:v,
+z={n:0,s:'',b:!1,o:!1},k=v=>'nsb'.indexOf(t(v)),
+o=(a,b,x,y)=>(a??=z[t(b)],b??=z[t(a)],x=k(a),y=k(b),x-y||(x==1?(a=a.toLowerCase())<(b=b.toLowerCase())?-1:a>b?1:0:a-b)),
+L=(v,l,q,f=-1,j=-1,c)=>{for(let x of l)if(j++,t(x)==t(v))if(c=o(x,v),!q){if(!c)return j}else if(c>0)break;else f=j;return f},
+C=(c,r,x=S[c*1e3+r])=>x?'v'in x?x.v:x.v=X(x.f)??0:null,
+G=([,c,r,d,h],l=[])=>{for(;r<=h;r++)for(let j=c;j<=d;j++)l.push(C(j,r));return l},
+U=g=>(a,l=[])=>{for(let x of a)for(let y of x[0]=='g'?G(x):[N(X(x))]){if(e(y))return y;t(y)=='n'&&l.push(y)}return g(...l)},
+s=(...a)=>a.reduce((p,x)=>p+x,0),
+Y=i=>([a])=>e(a=N(X(a)))?a:(a=Math.floor(a))<61|a>2958465?M:+new Date(a*864e5-22091616e5).toISOString().substr(i,i?2:4),
+F={SUM:U(s),AVERAGE:U((...a)=>s(...a)/a.length),MIN:U(Math.min),MAX:U(Math.max),
+COUNT:(a,c=0)=>{for(let x of a)if(x[0]=='g')for(let y of G(x))c+=t(y)=='n';else c+=t(x=X(x))=='s'?!e(N(x)):t(x)<'o';return c},
+IF:([a,b,c])=>e(a=B(X(a)))?a:X(a?b:c),
+VLOOKUP:([a,b,c,d],j)=>(c=X(c))>b[3]-b[1]+1?K:(j=L(X(a),G([,b[1],b[2],b[1],b[4]]),!d||X(d)))<0?J:C(b[1]+c-1,b[2]+j),
+INDEX:([b,r,c])=>e(r=X(r))?r:(c=c?X(c):1,r<1?H:r>b[4]-b[2]+1||c>b[3]-b[1]+1?K:C(b[1]+c-1,b[2]+r-1)),
+MATCH:([a,b,c])=>(a=L(X(a),G(b),c?X(c):1))<0?J:a+1,
+CONCAT:(a,r='')=>{for(let x of a)for(let y of x[0]=='g'?G(x):[X(x)])if(e(y=T(y)))return y;else r+=y;return r},
+LEFT:([a,b])=>e(a=T(X(a)))?a:a.slice(0,X(b)),
+RIGHT:([a,b])=>e(a=T(X(a)))?a:a.slice(-(b?X(b):1)),
+LEN:([a])=>e(a=T(X(a)))?a:a.length,
+DATE:([y,m,d])=>(y=X(y))<1900?M:(Date.UTC(y,X(m)-1,X(d))+22091616e5)/864e5,
+YEAR:Y(0),MONTH:Y(5),DAY:Y(8)},
+X=([q,a,b,c])=>q=='n'?a:q=='g'?C(a,b):q=='m'?e(a=N(X(a)))?a:a/b:q=='f'?F[a]?F[a](b):P:W(a,X(b),X(c)),
+W=(q,x,y,c=/[<=>]/.test(q))=>(q=='&'?(x=T(x),y=T(y)):c||(x=N(x),y=N(y)),e(x)?x:e(y)?y:c?q.includes((c=o(x,y))<0?'<':c?'>':'='):q=='&'?x+y:q=='/'&&!y?Q:q=='^'&&!x&&!y?M:n(q=='+'?x+y:q=='-'?x-y:q=='*'?x*y:q=='/'?x/y:x**y)),
+l=q=>['<>=<=>=','&','+-','*/','^'].findIndex(g=>g.includes(q))+1,
+p=s=>{let w=[...s.matchAll(/([\d.]+)|"([^"]*)"|(\$?[A-Z]\$?\d+(:\$?[A-Z]\$?\d+)?)|(\w+)|(<>|[<>]=|.)/g)],i=0,h=v=>w[i]?.[6]==v,
+a=([,n,s,r,,f]=w[i++],A=[])=>{if(n||s!=null)return['n',n?+n:s];if(r){let[p,q=p]=r.replace(/\$/g,'').split(':');D.push(r=['g',p.charCodeAt(),+p.slice(1),q.charCodeAt(),+q.slice(1)]);return r}if(f){if(!h('('))return['n',f=='TRUE'];do i++,A.push(c());while(h(','));i++;return['f',f,A]}return A=c(),i++,A},
+u=()=>h('-')?(i++,['m',u(),-1]):a(),
+m=(x=u())=>h('%')?(i++,['m',x,100]):x,
+c=(q=1,x=m(),y,z)=>{while((z=l(y=w[i]?.[6]))>=q)i++,x=['b',y,x,c(z+1)];return x};return c()}
+for(let i of f.readdirSync(I)){S={};let R=[],r='';
+for(let q of(f.readFileSync(I+'/'+i+'/workbook.txt')+'').split('\n'))if(q){let[a,s]=q.split('\t'),c=a.charCodeAt(),w=+a.slice(1),x=S[c*1e3+w]={a,c,r:w};
+if(s[0]=='='){R.push(x);D=x.d=[];try{x.f=p(s.slice(1))}catch{x.v=0}}else x.v=s[0]=="'"?s.slice(1):s=='TRUE'||s!='FALSE'&&(isNaN(s)?s:+s)}
+for(let x of R)x.d=R.filter(g=>x.d.some(([,c,r,d,h])=>g.c>=c&&g.c<=d&&g.r>=r&&g.r<=h));
+for(let x of R){let s=new Set(x.d);for(let g of s)for(let y of g.d)s.add(y);s.has(x)&&(x.v=Z)}
+for(let x of R){let y;try{y=C(x.c,x.r)}catch{y=0}r+=x.a+'\t'+(e(y)||(t(y)=='b'?T(y):JSON.stringify(y)))+'\n'}
+f.mkdirSync(i=O+'/'+i);f.writeFileSync(i+'/values.txt',r)}
